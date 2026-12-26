@@ -11,31 +11,23 @@ xuất hiện nhu cầu cụ thể.
 Chưa làm vì: mới đúng một service migrate sang thì chẳng có gì để chia sẻ. Xem lại khi service thứ
 hai xuất hiện và chỗ lặp trở thành thật.
 
-## `buf lint` và `buf breaking`
+## `buf lint`
 
-`buf.yaml` mới khai báo workspace, ngoài ra không gì khác. Hai bước kiểm tra làm nên giá trị của
-một repo contract thì vẫn còn thiếu:
+`buf lint` sẽ ép bảng đặt tên trong `CLAUDE.md` bằng công cụ thay vì bằng review. Bố cục hiện tại
+đã theo đúng category `STANDARD` của buf (thư mục trùng package, package có version).
 
-- `buf lint` sẽ ép bảng đặt tên trong `CLAUDE.md` bằng công cụ thay vì bằng review. Bố cục hiện tại
-  đã theo đúng category `STANDARD` của buf (thư mục trùng package, package có version), nên bật lên
-  là pass ngay lần đầu.
-- `buf breaking --against '.git#branch=main'` sẽ bắt được một field bị đánh số lại hay một rpc bị
-  xóa trước khi nó tới tay consumer. Đây mới là thứ thực sự bảo vệ quy tắc `v1`/`v2`: hiện chưa có
-  gì ngăn một sửa đổi breaking ngay bên trong `v1`.
+Chưa làm: chỉ hữu ích khi gắn vào CI, mà ở đây chưa có CI.
 
-Chưa làm: cả hai chỉ hữu ích khi gắn vào CI, mà ở đây chưa có CI. Thêm vào là một target `lint:` và
-một target `breaking:` cộng vài khối config, khoảng mười dòng.
+## `make breaking` và `make check-gen` chạy trong CI
 
-## Code sinh ra không commit (đã chốt, không phải hoãn)
+Hiện cả hai chạy tay trước khi merge, và `make breaking` chỉ là cảnh báo. Khi có CI hoặc service chạy
+production thì gắn cả hai vào CI và biến `make breaking` thành bước chặn.
 
-`*.pb.go` và `*.pb.gw.go` trong `application/` bị gitignore; chỉ những file đó, không phải cả thư
-mục. Lý do: bản `.pb.go` từng commit đã lệch khỏi `.proto` (thiếu `trace_id` và các field envelope),
-làm gm-product không build được trên `master`. Không commit thì không có gì để lệch, nên cũng không
-cần job CI chạy `gen-proto` rồi `git diff --exit-code application/`.
+## Code sinh ra được commit (đã chốt, không phải hoãn)
 
-Giá phải trả: checkout nào cũng phải `make gen-proto` trước khi service `make mod`
-(`scripts/task-start.sh` lo cho worktree), CI sau này cũng phải có bước đó, và xem mục "Publish
-`gm-core` theo version".
+Trước đây `*.pb.go` và `*.pb.gw.go` bị gitignore, vì bản từng commit đã lệch khỏi `.proto` làm
+gm-product không build được. Nay commit trở lại vì tag phải chứa chúng: `go get` không chạy codegen.
+Việc lệch do `make check-gen` bắt.
 
 ## Codegen được phép chạy ở đâu (đã chốt, không phải hoãn)
 
@@ -45,7 +37,7 @@ Giá phải trả: checkout nào cũng phải `make gen-proto` trước khi serv
 còn sót từ template `codebase-go-grpc` cũ. Tất cả đã bị gỡ.
 
 Quy tắc giờ được ép bằng công cụ chứ không bằng thỏa thuận miệng: generate diễn ra trong repo này,
-từ shell của host, và không ở đâu khác. Bước duy nhất của một service là `make mod` sau đó.
+từ shell của host, và không ở đâu khác. Service chỉ nhận code đã sinh, qua `go.work` khi dev hoặc qua tag khi release.
 
 Nếu sau này ai đó muốn lấy lại lối tắt, hãy thêm `buf` vào image chứ đừng thêm các plugin. Đưa
 protoc trở lại sẽ tái tạo đúng tình trạng lệch version mà việc chuyển sang `buf` đã dẹp được.
@@ -80,17 +72,6 @@ commit cây vendor đó. Đã thử: với `GOPROXY=off` và egress bị chặn,
 Chưa làm vì giá là 62 MB và 4089 file Go trong repo, cộng việc mỗi lần bump một tool là một diff
 kéo theo cả cây vendor. Repo chưa có yêu cầu air-gapped nào. Nhặt lên khi CI chạy trong môi trường
 không có egress.
-
-## Publish `gm-core` theo version
-
-Đang dùng theo path (`replace => ../gm-core`) giống `gopkg`, nên một thay đổi contract là vô hình
-với service cho tới khi nó chạy `make mod`. Tag version Go module thật sẽ cho mỗi service một phiên
-bản contract tường minh, nhưng điều đó chỉ có ý nghĩa khi các service deploy độc lập. Lưu ý đây là
-trục khác với hậu tố proto `v1`, vốn để version hóa wire contract.
-
-Vướng: code sinh ra không được commit, mà `go get` không chạy codegen, nên một tag của repo này
-sẽ thiếu package Go. Muốn publish thì phải đưa code sinh ra vào artifact được tag, ví dụ một nhánh
-hay repo release do CI generate rồi commit.
 
 ## Sinh OpenAPI
 

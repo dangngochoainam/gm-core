@@ -26,7 +26,7 @@ TOOLS := $(BIN)/buf $(BIN)/protoc-gen-go $(BIN)/protoc-gen-go-grpc $(BIN)/protoc
 # are prerequisites.
 $(BIN)/%: tools/go.mod tools/go.sum
 	@mkdir -p $(BIN)
-	cd tools && go build -o ../$@ $(PKG_$*)
+	cd tools && GOWORK=off go build -o ../$@ $(PKG_$*)
 
 tools: $(TOOLS)
 
@@ -34,6 +34,27 @@ tools: $(TOOLS)
 # becomes a generation target. buf.yaml is what makes both visible as one workspace.
 gen-proto: $(TOOLS)
 	./$(BIN)/buf generate proto
+
+# Generated code is committed, because `go get` ships only what is in the tag. This
+# is what keeps it honest: regenerate from scratch, then fail on any difference,
+# any leftover from a deleted .proto, and any generated file not yet added to git.
+check-gen: $(TOOLS)
+	find application -name '*.pb.go' -delete -o -name '*.pb.gw.go' -delete
+	./$(BIN)/buf generate proto
+	@git diff --exit-code --stat -- application && \
+	untracked="$$(git ls-files --others --exclude-standard -- application)" && \
+	if [ -n "$$untracked" ]; then echo "check-gen: file sinh ra chưa git add:"; echo "$$untracked"; exit 1; fi
+
+# Compare proto/ with a git ref, the nearest tag unless AGAINST=<ref> is given.
+# `git archive` rather than buf's own git input: in a worktree .git is a file.
+breaking: $(BIN)/buf
+	@against="$(AGAINST)"; \
+	[ -n "$$against" ] || against="$$(git describe --tags --abbrev=0 2>/dev/null)" || \
+		{ echo "breaking: chưa có tag, bỏ qua"; exit 0; }; \
+	git rev-parse --quiet --verify "$$against^{commit}" >/dev/null || { echo "breaking: không có ref $$against"; exit 1; }; \
+	echo "breaking: so với $$against"; \
+	git archive "$$against" | ./$(BIN)/buf breaking proto --against '-#format=tar,subdir=proto' || \
+		{ echo "breaking: có thay đổi phá tương thích. Còn v0.x thì được phép, nhưng phải tăng minor khi gắn tag."; exit 1; }
 
 mod:
 	go mod tidy
@@ -57,4 +78,4 @@ test:
 
 verify: lint build
 
-.PHONY: tools gen-proto mod build fmt lint test verify
+.PHONY: tools gen-proto check-gen breaking mod build fmt lint test verify
