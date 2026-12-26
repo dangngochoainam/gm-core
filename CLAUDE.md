@@ -27,7 +27,7 @@ third_party/                              import vendor về, không bao giờ g
 tools/                                    module riêng, pin buf + 3 plugin bằng tool directive
 bin/                                      binary tool do make build ra, gitignore
 apperror/                                 Go viết tay: sentinel lỗi nghiệp vụ dùng chung, import gopkg
-application/                              code Go sinh ra, phản chiếu proto/ — file *.pb.go, *.pb.gw.go bị gitignore
+application/                              code Go sinh ra, phản chiếu proto/ — được commit, không sửa tay
   product/v1/
     dto/product.dto.pb.go                 package productdtov1
     service/product.service.pb.go         package productsvcv1
@@ -39,7 +39,7 @@ application/                              code Go sinh ra, phản chiếu proto/
 `reason` (tên giá trị) và `systemCode` (số) của toàn hệ thống: service gửi tên trong
 `ErrorInfo.reason`, gm-gateway tra số để trả `systemCode` cho client. `apperror` dựng các sentinel
 dùng chung (`ErrBadRequest`, `ErrNotFound`, …) từ `responsehelper.New` của gopkg và tên trong enum,
-nên gõ sai reason thì không compile. Vì vậy gm-core import gopkg (`replace ... => ../gopkg`);
+nên gõ sai reason thì không compile. Vì vậy gm-core import gopkg;
 gopkg trung lập và không bao giờ import gm-core. Thêm lỗi nghiệp vụ: thêm giá trị vào enum,
 `make gen-proto`, thêm sentinel vào `apperror/`. Reason mà gopkg tự gắn
 (`grpcmiddlewarehelper.Reason*`) phải có trong enum; `apperror_test.go` kiểm tra điều đó.
@@ -54,10 +54,13 @@ vào một Go package. Chính việc tách proto package mới làm `dto` và `s
 thật. Cái được: caller chỉ dựng message thì import `dto` và không bao giờ kéo theo runtime của gRPC
 hay grpc-gateway.
 
-**Mọi package đều mang hậu tố version.** Một thay đổi breaking sẽ thêm `proto/product/v2/` bên cạnh
-`v1` và cả hai cùng generate, nên service phía dưới migrate theo lịch của chính nó thay vì migrate
-trong đợt deploy của người khác. Thay đổi không breaking (thêm field, thêm rpc) đi vào version
-đang có.
+**Mọi package đều mang hậu tố version.** Thay đổi không breaking (thêm field, thêm rpc) luôn đi vào
+version đang có. Thay đổi breaking thì tùy giai đoạn:
+
+- **Còn `v0.x` và chưa có service chạy production:** sửa thẳng trong `v1` và tăng **minor** khi gắn
+  tag. Mọi service gọi tới contract đó phải nâng và deploy cùng nhau.
+- **Từ khi module lên `v1` hoặc có service chạy production:** thêm `proto/product/v2/` bên cạnh `v1`,
+  cả hai cùng generate, để service phía dưới migrate theo lịch của chính nó.
 
 **`third_party/` là import root, không phải input.** `buf.yaml` liệt kê nó như một workspace module
 để import resolve được, nhưng `gen-proto` chỉ truyền `proto` làm input, nên proto vendor về không
@@ -87,7 +90,7 @@ package thì trong một repo contract, viết rõ ra là đáng.
    `<service>.service.proto` với package và `go_package` lấy từ bảng trên.
 2. `make gen-proto` → `application/<service>/v1/{dto,service}/` xuất hiện.
 3. `make mod && make build`.
-4. Trong service tiêu thụ, thêm cặp `replace`/`require` (bên dưới) và import nửa nào nó cần:
+4. Trong service tiêu thụ, `go get` tag của `gm-core` (bên dưới) và import nửa nào nó cần:
    ```go
    <service>dtov1 "github.com/dangngochoainam/gm-core/application/<service>/v1/dto"
    <service>svcv1 "github.com/dangngochoainam/gm-core/application/<service>/v1/service"
@@ -100,6 +103,8 @@ package thì trong một repo contract, viết rõ ra là đáng.
 ```bash
 make tools       # build bin/buf và 3 plugin từ tools/ — gen-proto tự gọi nếu thiếu
 make gen-proto   # bin/buf generate proto -> application/
+make check-gen   # generate lại từ đầu, lỗi nếu application/ khác bản đã git add
+make breaking    # so proto với tag gần nhất, hoặc AGAINST=<ref>
 make mod         # go mod tidy
 make build       # go build ./...
 make fmt         # sửa format: gofmt + goimports
@@ -135,27 +140,28 @@ thư mục service mới được nhận diện mà không phải sửa config.
 
 Dev container của các service **không** mang công cụ codegen nào — xem `NOTES.md`.
 
-Code sinh ra **không được commit**: `.gitignore` bỏ qua `*.pb.go` và `*.pb.gw.go` trong
-`application/`, chỉ những file đó, nên code viết tay đặt trong `application/` vẫn được track.
-Một bản checkout mới phải chạy `make gen-proto` trước khi service nào `make mod` được;
-`scripts/task-start.sh` ở root workspace làm việc đó cho worktree của task.
+Code sinh ra **được commit** cùng thay đổi `.proto`: `go get` chỉ kéo những gì có trong tag và không
+chạy codegen. `make check-gen` giữ cho nó không lệch khỏi `.proto`.
 
 ## Các service tiêu thụ repo này thế nào
 
-Dùng theo path, y hệt `gopkg`:
+Theo version tag, y hệt `gopkg`: `go get github.com/dangngochoainam/gm-core@<tag>`. Không `replace`,
+không vendor.
 
-```
-// go.mod của mọi consumer
-replace github.com/dangngochoainam/gm-core => ../gm-core
-require github.com/dangngochoainam/gm-core v0.0.0
-```
+- Trong worktree của task, `worktrees/<task>/go.work` (do `scripts/task-start.sh` sinh) làm service
+  thấy ngay code ở đây sau `make gen-proto`, trên host lẫn trong container, không cần release.
+- Consumer **không** có target `gen-proto`.
+- `make release-check` ở consumer build với `GOWORK=off`, tức chỉ với các version đã release.
 
-Hệ quả:
+## Release
 
-- Sau khi đổi proto ở đây, chạy `make gen-proto` ở đây, rồi `make mod` trong từng consumer.
-- Consumer có vendor, nên `go mod vendor` phải chạy lại thì build của nó mới thấy thay đổi.
-- Dev container bind-mount `../gm-core:/gm-core` để replace `../gm-core` resolve được từ `/app`.
-- Consumer **không** có target `gen-proto`. Bước duy nhất của nó sau khi contract đổi là `make mod`.
+1. Trước khi merge: `make check-gen` và `make breaking`.
+2. Merge PR vào `master`.
+3. Gắn tag trên commit đã merge rồi push tag. `make breaking` báo lỗi, hoặc có tính năng mới, thì
+   tăng **minor**; chỉ sửa lỗi thì tăng patch.
+4. Ở từng consumer cần bản mới: `go get ...@<tag>`, `make mod`, `make release-check`.
+
+Tag đã push là bất biến vì `proxy.golang.org` đã cache nó. Tag sai thì phát hành tag mới.
 
 ## Nguyên tắc làm việc
 

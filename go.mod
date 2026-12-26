@@ -2,11 +2,9 @@ module github.com/dangngochoainam/gm-core
 
 go 1.24.0
 
-replace github.com/dangngochoainam/gopkg => ../gopkg
-
 require (
 	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.11-20260415201107-50325440f8f2.1
-	github.com/dangngochoainam/gopkg v0.0.0-00010101000000-000000000000
+	github.com/dangngochoainam/gopkg v0.1.0
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.27.3
 	google.golang.org/genproto/googleapis/api v0.0.0-20260120221211-b8f7ae30c516
 	google.golang.org/grpc v1.80.0
